@@ -1,0 +1,89 @@
+# dsh-turn-limit-relay — 会话轮次上限接力
+#
+# 装载方式：plugin_manager install_bundle 会把本目录装进当前 profile，
+# 并把下面这一行插入 profile 的 cordis.patch.yml（覆盖同名 id 时整段 config 被替换）。
+- insert:
+    - id: turn-limit-relay
+      name: ./index.js
+      config:
+        # 触发阈值（“用户对话轮次”数，仅统计 source.kind === 'user' 的用户消息）
+        threshold: 70
+
+        # 交接完成后的全局冷却期，毫秒（默认 10 分钟）
+        cooldownMs: 600000
+
+        # 接力链上限：最多连续接力 3 代（depth 达到该值即停止自动接力）
+        maxChainDepth: 3
+
+        # 优先复用旧会话已有的 compaction/summary，避免额外模型调用
+        reuseExistingSummary: true
+
+        # 没有现成摘要时，调用宿主压缩能力（ctx.compaction.compactNow）生成交接摘要
+        useHostCompaction: true
+
+        # 宿主没有压缩服务时，退化为本地确定性摘要（不调用模型）
+        localDigestFallback: true
+
+        # 排除规则：按会话标题正则排除（如机器人会话 / 后台任务会话）
+        excludeTitles:
+          - '^\s*(bot|cron|schedule|后台任务)'
+          - '机器人'
+
+        # 排除规则：按会话 ID 正则排除
+        excludeSessionIds: []
+
+        # 排除规则：按 agentPreset 排除
+        excludeAgentPresets: []
+
+        # 排除规则：按会话 header.origin 排除（子代理会话默认排除）
+        excludeOrigins:
+          - subagent
+
+        # 模型白名单：只有路由**完全等于**这里某一项的会话才计数、才交接。
+        # 必须写完整的 provider/model，精确匹配（大小写不敏感）；
+        # 不支持正则或通配符——写成 deepseek、deepseek/* 之类会被忽略并告警。
+        # 空数组 = 不限制。配置了非空白名单时，路由未知的会话一律不允许（fail-closed）。
+        allowedModels: []
+        # 示例：
+        #   - deepseek/deepseek-chat
+        #   - openai/gpt-4o
+        # 提示：本文件里的所有字段都可以在 GUI 里改——
+        #   设置 → 插件 → dsh-turn-limit-relay 的配置表单（保存后自动写回本文件）。
+
+        # 计入轮次的用户消息来源（kind === 'user' 覆盖普通输入与 Web 的 user-rpc）
+        countSources:
+          - user
+
+        # 新会话是否自动开跑（false 时只注入、等用户下一句话再开始）
+        startNewSession: true
+
+        # 是否在交接前取消旧会话仍在跑的 turn（随后一定 await agent.whenIdle()）
+        cancelBeforeHandoff: true
+        cancelKeepInbox: true
+
+        # 是否把新会话 header.parentSession 指向旧会话（默认关闭，避免被当成子代理会话）
+        linkParentSession: false
+
+        # 状态目录（留空 = $DSH_HOME/turn-limit-relay，$DSH_HOME 缺省为 ~/.dsh）
+        stateDir: ''
+
+        # counters.json 落盘 debounce，毫秒
+        persistDebounceMs: 250
+
+        # turn/end 之后延迟多久执行交接，毫秒（等本轮彻底 settle）
+        dispatchDelayMs: 200
+
+        # 单次交接的最大重试次数（超过后标记 failed，避免无限重试）
+        maxAttempts: 3
+
+        # 进程启动时扫描未完成的交接并恢复
+        recoverOnStart: true
+
+        # 新会话 ID 前缀
+        sessionIdPrefix: 'session'
+
+        # 旧会话可见交接说明
+        noticeTemplate: '本会话已达到 {threshold} 轮上限，工作已交接至新会话 {target}。'
+
+        # 注入新会话首条消息的标题行
+        handoffHeaderTemplate: '[上一会话轮次上限交接 · 来源 {source}]'
